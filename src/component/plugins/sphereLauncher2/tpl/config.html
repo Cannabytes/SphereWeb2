@@ -281,6 +281,17 @@
                                 <input class="form-control" id="json-launcher-link"
                                     placeholder="https://example.com/launcher.exe" type="url">
                             </div>
+                            <div class="col-12">
+                                <label class="form-label" for="launcher-mirror-input">{{ phrase('sl2_launcher_mirror_links') }}</label>
+                                <div class="input-group">
+                                    <input class="form-control" id="launcher-mirror-input"
+                                        placeholder="https://mirror.example.com/launcher.exe" type="url">
+                                    <button class="btn btn-outline-secondary" id="add-launcher-mirror-btn"
+                                        type="button">{{ phrase('sl2_add_more') }}</button>
+                                </div>
+                                <ul class="list-group mt-2" id="launcher-mirror-list"></ul>
+                                <small class="text-muted">{{ phrase('sl2_launcher_mirror_desc') }}</small>
+                            </div>
 
                             <hr class="my-4">
 
@@ -476,8 +487,13 @@
             if (data.lastLauncherVersion) {
                 document.getElementById('json-launcher-version').value = data.lastLauncherVersion;
             }
-            if (data.launcherLink) {
-                document.getElementById('json-launcher-link').value = data.launcherLink;
+            // launcherLink: строка (одна ссылка) или массив (основная + зеркала)
+            const launcherLinks = (Array.isArray(data.launcherLink) ? data.launcherLink : [data.launcherLink])
+                .filter(link => typeof link === 'string' && link.trim())
+                .map(link => link.trim());
+            if (launcherLinks.length > 0) {
+                document.getElementById('json-launcher-link').value = launcherLinks[0];
+                launcherLinks.slice(1).forEach(link => addToList('launcher-mirror-list', link));
             }
 
             // {{ phrase('sl2_loading') }} applications
@@ -547,6 +563,8 @@
 
             document.getElementById('json-launcher-version').value = '1.0.0';
             document.getElementById('json-launcher-link').value = '';
+            document.getElementById('launcher-mirror-list').innerHTML = '';
+            document.getElementById('launcher-mirror-input').value = '';
 
             // clear autologin
             document.getElementById('autologin-enable').checked = false;
@@ -712,6 +730,20 @@
 
         setupSimpleList('csv-input', 'add-csv-btn', 'csv-list');
         setupSimpleList('archive-input', 'add-archive-btn', 'archive-list');
+        setupSimpleList('launcher-mirror-input', 'add-launcher-mirror-btn', 'launcher-mirror-list');
+
+        // Основная ссылка + зеркала. Одна ссылка сохраняется строкой, несколько — массивом.
+        function collectLauncherLinks() {
+            const links = [document.getElementById('json-launcher-link').value];
+            document.querySelectorAll('#launcher-mirror-list li span').forEach(span => links.push(span.textContent));
+            links.push(document.getElementById('launcher-mirror-input').value);
+            const unique = [];
+            links.map(link => (link || '').trim()).forEach(link => {
+                if (link && !unique.includes(link)) unique.push(link);
+            });
+            if (unique.length === 0) return '';
+            return unique.length === 1 ? unique[0] : unique;
+        }
 
         // ...existing code...
 
@@ -1055,7 +1087,7 @@
                 },
                 application: [],
                 lastLauncherVersion: document.getElementById('json-launcher-version').value || '1.0.0',
-                launcherLink: document.getElementById('json-launcher-link').value || '',
+                launcherLink: collectLauncherLinks(),
                 news: {}
             };
 

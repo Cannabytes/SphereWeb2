@@ -114,6 +114,8 @@ return [
     "sl2_triggers_desc" => "You can add multiple triggers. Currently available types: copy, WindowMinimize, and WindowClose (no params).",
     "sl2_add_app" => "Add Application",
     "sl2_launcher_download_link" => "Launcher Download Link",
+    "sl2_launcher_mirror_links" => "Launcher download mirrors",
+    "sl2_launcher_mirror_desc" => "Backup links to the launcher file. The launcher checks all links at once and downloads from the first one that responds; on error it switches to the next.",
     "sl2_news_feed" => "News Feed",
     "sl2_title" => "Title",
     "sl2_news_title_placeholder" => "News Title",
