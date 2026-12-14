@@ -85,6 +85,23 @@
                                     <ul class="list-group mt-2" id="archive-list"></ul>
                                 </div>
 
+                                <!-- Наборы патчей (patches): свои csv/archives для отдельных кнопок запуска -->
+                                <div class="mb-3 mt-3">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <label class="form-label mb-0">{{ phrase('sl2_patch_sets') }}</label>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" id="add-patch-set-btn">
+                                            <i class="ri-add-line"></i> {{ phrase('sl2_patch_set_add') }}
+                                        </button>
+                                    </div>
+                                    <div class="p-2 bg-white border rounded">
+                                        <small class="text-muted d-block mb-2">{{ phrase('sl2_patch_sets_desc') }}</small>
+                                        <div class="alert alert-warning py-2 px-2 small mb-2">
+                                            <i class="ri-error-warning-line me-1"></i>{{ phrase('sl2_patch_sets_update_hint') }}
+                                        </div>
+                                        <div id="patch-sets-container" class="vstack gap-2"></div>
+                                    </div>
+                                </div>
+
                                 <div class="mb-3 mt-3">
                                     <label class="form-label d-flex justify-content-between align-items-center">{{ phrase('sl2_account_manager') }}
                                         <small class="text-muted">({{ phrase('sl2_autologin') }})</small>
@@ -253,6 +270,27 @@
                                             <input class="form-control" id="app-args-input" placeholder="" type="text">
                                         </div>
                                         <div class="col-12">
+                                            <label class="form-label">{{ phrase('sl2_app_patches') }}</label>
+                                            <div id="app-patches-chips" class="d-flex flex-wrap gap-1 mb-1"></div>
+                                            <div class="input-group input-group-sm">
+                                                <select class="form-select form-select-sm" id="app-patches-select"></select>
+                                                <button class="btn btn-outline-secondary" id="app-patches-add-btn" type="button">{{ phrase('sl2_add_more') }}</button>
+                                            </div>
+                                            <small class="text-muted">{{ phrase('sl2_app_patches_desc') }}</small>
+                                        </div>
+                                        <div class="col-md-7">
+                                            <label class="form-label" for="app-dir-input">{{ phrase('sl2_app_dir') }}</label>
+                                            <input class="form-control" id="app-dir-input" placeholder="x100" type="text" maxlength="120">
+                                            <small class="text-muted">{{ phrase('sl2_app_dir_desc') }}</small>
+                                        </div>
+                                        <div class="col-md-5 d-flex align-items-center">
+                                            <div class="form-check mt-md-3">
+                                                <input class="form-check-input" type="checkbox" id="app-askdir-input">
+                                                <label class="form-check-label" for="app-askdir-input">{{ phrase('sl2_app_askdir') }}</label>
+                                                <small class="d-block text-muted">{{ phrase('sl2_app_askdir_desc') }}</small>
+                                            </div>
+                                        </div>
+                                        <div class="col-12">
                                             <div class="d-flex justify-content-between align-items-center">
                                                 <label class="form-label mb-0">{{ phrase('sl2_triggers_optional') }}</label>
                                                 <button type="button" class="btn btn-outline-secondary btn-sm"
@@ -387,6 +425,368 @@
 </style>
 
 <script>
+    // === Наборы патчей (patches) и поля кнопок запуска: patches / dir / askDir ===
+    // Общие помощники для двух скриптов ниже: window.SL2P.
+    (function () {
+        'use strict';
+
+        const T = {
+            setName: {{ phrase('sl2_patch_set_name')|json_encode|raw }},
+            setDelete: {{ phrase('sl2_patch_set_delete')|json_encode|raw }},
+            setsEmpty: {{ phrase('sl2_patch_sets_empty')|json_encode|raw }},
+            csv: {{ phrase('sl2_csv_links')|json_encode|raw }},
+            archives: {{ phrase('sl2_archive_links')|json_encode|raw }},
+            addMore: {{ phrase('sl2_add_more')|json_encode|raw }},
+            selectSet: {{ phrase('sl2_app_patches_select')|json_encode|raw }},
+            commonSet: {{ phrase('sl2_app_patches_default')|json_encode|raw }},
+            moveLeft: {{ phrase('sl2_move_left')|json_encode|raw }},
+            moveRight: {{ phrase('sl2_move_right')|json_encode|raw }},
+            remove: {{ phrase('sl2_delete')|json_encode|raw }},
+            sumPatches: {{ phrase('sl2_app_patches')|json_encode|raw }},
+            sumDir: {{ phrase('sl2_app_dir')|json_encode|raw }},
+            sumAskDir: {{ phrase('sl2_app_askdir')|json_encode|raw }},
+            errSetNameEmpty: {{ phrase('sl2_patch_err_name_empty')|json_encode|raw }},
+            errSetNameDefault: {{ phrase('sl2_patch_err_name_default')|json_encode|raw }},
+            errSetNameDup: {{ phrase('sl2_patch_err_name_dup')|json_encode|raw }},
+            errSetNoCsv: {{ phrase('sl2_patch_err_no_csv')|json_encode|raw }},
+            errSetNoArchives: {{ phrase('sl2_patch_err_no_archives')|json_encode|raw }},
+            errAppUnknownSet: {{ phrase('sl2_patch_err_unknown_set')|json_encode|raw }},
+            errAppDupSet: {{ phrase('sl2_patch_err_dup_set')|json_encode|raw }},
+            errDirLong: {{ phrase('sl2_dir_err_long')|json_encode|raw }},
+            errDirAbs: {{ phrase('sl2_dir_err_abs')|json_encode|raw }},
+            errDirChars: {{ phrase('sl2_dir_err_chars')|json_encode|raw }},
+            errDirDots: {{ phrase('sl2_dir_err_dots')|json_encode|raw }},
+            errDirReserved: {{ phrase('sl2_dir_err_reserved')|json_encode|raw }},
+            errDirTrailing: {{ phrase('sl2_dir_err_trailing')|json_encode|raw }}
+        };
+
+        const DEFAULT_SET = 'default';
+        const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const fmt = (tpl, ...args) => args.reduce((s, a) => s.replace('%s', a), tpl);
+
+        /* --- Ссылки download/patches: строка или объект {"countries":[...],"urls":[...]} --- */
+
+        function entryLabel(value) {
+            if (typeof value === 'string') return value;
+            if (value && typeof value === 'object') {
+                const countries = Array.isArray(value.countries) ? value.countries.join(', ') : '';
+                const urls = Array.isArray(value.urls) ? value.urls.join(', ') : '';
+                return (countries ? '[' + countries + '] ' : '') + urls;
+            }
+            return String(value);
+        }
+
+        function isEmptyEntry(value) {
+            if (typeof value === 'string') return !value.trim();
+            return value == null;
+        }
+
+        // Элемент списка ссылок; исходное значение (строка или объект) хранится в data-value.
+        function makeEntryItem(value, removeClass) {
+            const li = document.createElement('li');
+            li.className = 'list-group-item d-flex justify-content-between align-items-center';
+            li.dataset.value = JSON.stringify(value);
+            li.innerHTML = '<span class="text-break">' + esc(entryLabel(value)) + '</span>' +
+                '<button type="button" class="btn btn-danger btn-sm ' + (removeClass || 'remove-btn') + '"><i class="ri-delete-bin-line"></i></button>';
+            return li;
+        }
+
+        function readEntry(li) {
+            if (li.dataset.value) {
+                try { return JSON.parse(li.dataset.value); } catch (e) { /* ниже — текст */ }
+            }
+            const span = li.querySelector('span');
+            return span ? span.textContent.trim() : '';
+        }
+
+        function readEntryList(list) {
+            return Array.from(list.querySelectorAll(':scope > li')).map(readEntry).filter((v) => !isEmptyEntry(v));
+        }
+
+        /* --- Наборы патчей --- */
+
+        let patchSets = []; // [{name, csv:[], archives:[]}]
+
+        function setNames() {
+            return patchSets.map((s) => s.name.trim()).filter(Boolean);
+        }
+
+        function renderPatchSets() {
+            const box = document.getElementById('patch-sets-container');
+            box.innerHTML = '';
+            if (!patchSets.length) {
+                box.innerHTML = '<p class="small text-muted mb-0">' + esc(T.setsEmpty) + '</p>';
+            }
+            patchSets.forEach((set, index) => {
+                const card = document.createElement('div');
+                card.className = 'border rounded p-2';
+                card.innerHTML =
+                    '<div class="d-flex gap-2 align-items-end mb-2">' +
+                    '<div class="flex-grow-1"><label class="form-label small mb-1">' + esc(T.setName) + '</label>' +
+                    '<input type="text" class="form-control form-control-sm ps-name" placeholder="x100"></div>' +
+                    '<button type="button" class="btn btn-outline-danger btn-sm ps-delete" title="' + esc(T.setDelete) + '"><i class="ri-delete-bin-line"></i></button>' +
+                    '</div>' +
+                    ['csv', 'archives'].map((kind) =>
+                        '<div class="mb-2" data-kind="' + kind + '"><label class="form-label small mb-1">' + esc(kind === 'csv' ? T.csv : T.archives) + '</label>' +
+                        '<div class="input-group input-group-sm"><input type="url" class="form-control ps-input" placeholder="' +
+                        (kind === 'csv' ? 'https://example.com/x100/updates.csv' : 'https://example.com/x100/archives/') + '">' +
+                        '<button type="button" class="btn btn-outline-secondary ps-add">' + esc(T.addMore) + '</button></div>' +
+                        '<ul class="list-group mt-1 ps-list"></ul></div>'
+                    ).join('');
+
+                const nameInput = card.querySelector('.ps-name');
+                nameInput.value = set.name;
+                nameInput.addEventListener('input', () => { set.name = nameInput.value; });
+                nameInput.addEventListener('change', () => {
+                    const oldName = set._applied || '';
+                    const newName = nameInput.value.trim();
+                    set._applied = newName;
+                    if (oldName && newName && oldName !== newName) renameSetReferences(oldName, newName);
+                    refreshAppPatchSelect();
+                });
+                set._applied = set.name.trim();
+
+                card.querySelector('.ps-delete').addEventListener('click', () => {
+                    patchSets.splice(index, 1);
+                    renderPatchSets();
+                    refreshAppPatchSelect();
+                });
+
+                card.querySelectorAll('[data-kind]').forEach((block) => {
+                    const kind = block.dataset.kind;
+                    const list = block.querySelector('.ps-list');
+                    const input = block.querySelector('.ps-input');
+                    const sync = () => { set[kind] = readEntryList(list); };
+                    set[kind].forEach((v) => list.appendChild(makeEntryItem(v, 'ps-remove-entry')));
+                    const add = () => {
+                        const value = input.value.trim();
+                        if (!value) return;
+                        list.appendChild(makeEntryItem(value, 'ps-remove-entry'));
+                        input.value = '';
+                        sync();
+                    };
+                    block.querySelector('.ps-add').addEventListener('click', add);
+                    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+                    list.addEventListener('click', (e) => {
+                        const btn = e.target.closest('.ps-remove-entry');
+                        if (!btn) return;
+                        btn.closest('li').remove();
+                        sync();
+                    });
+                });
+                box.appendChild(card);
+            });
+        }
+
+        function addPatchSet() {
+            patchSets.push({ name: '', csv: [], archives: [] });
+            renderPatchSets();
+            const inputs = document.querySelectorAll('#patch-sets-container .ps-name');
+            if (inputs.length) inputs[inputs.length - 1].focus();
+        }
+
+        function loadPatches(obj) {
+            patchSets = [];
+            if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+                Object.keys(obj).forEach((name) => {
+                    if (name.toLowerCase() === DEFAULT_SET) return; // "default" — это общий блок download
+                    const set = obj[name] || {};
+                    patchSets.push({
+                        name: name,
+                        csv: Array.isArray(set.csv) ? set.csv.filter((v) => !isEmptyEntry(v)) : [],
+                        archives: Array.isArray(set.archives) ? set.archives.filter((v) => !isEmptyEntry(v)) : []
+                    });
+                });
+            }
+            renderPatchSets();
+            refreshAppPatchSelect();
+        }
+
+        // Собирает блок patches (с учётом недобавленного текста в полях ввода). null — наборов нет.
+        function collectPatches() {
+            // текст, введённый в поле, но не добавленный кнопкой, тоже учитываем — как в блоке download
+            document.querySelectorAll('#patch-sets-container [data-kind]').forEach((block, i) => {
+                const input = block.querySelector('.ps-input');
+                if (input.value.trim()) block.querySelector('.ps-add').click();
+            });
+            if (!patchSets.length) return { value: null };
+            const result = {};
+            const seen = {};
+            for (const set of patchSets) {
+                const name = set.name.trim();
+                if (!name) return { error: T.errSetNameEmpty };
+                if (name.toLowerCase() === DEFAULT_SET) return { error: T.errSetNameDefault };
+                if (seen[name.toLowerCase()]) return { error: fmt(T.errSetNameDup, name) };
+                seen[name.toLowerCase()] = true;
+                if (!set.csv.length) return { error: fmt(T.errSetNoCsv, name) };
+                if (!set.archives.length) return { error: fmt(T.errSetNoArchives, name) };
+                result[name] = { csv: set.csv.slice(), archives: set.archives.slice() };
+            }
+            return { value: result };
+        }
+
+        /* --- Поля кнопки: patches / dir / askDir --- */
+
+        let appPatches = [];
+
+        function refreshAppPatchSelect() {
+            const select = document.getElementById('app-patches-select');
+            if (!select) return;
+            const options = [DEFAULT_SET].concat(setNames()).filter((n, i, all) => all.indexOf(n) === i && !appPatches.includes(n));
+            select.innerHTML = '<option value="">' + esc(T.selectSet) + '</option>' +
+                options.map((n) => '<option value="' + esc(n) + '">' + esc(n === DEFAULT_SET ? T.commonSet : n) + '</option>').join('');
+            renderAppPatches();
+        }
+
+        function renderAppPatches() {
+            const box = document.getElementById('app-patches-chips');
+            box.innerHTML = '';
+            appPatches.forEach((name, i) => {
+                const chip = document.createElement('span');
+                chip.className = 'badge bg-primary-transparent text-primary border d-inline-flex align-items-center gap-1 p-1';
+                chip.innerHTML =
+                    '<button type="button" class="btn btn-sm p-0 px-1" data-move="-1" title="' + esc(T.moveLeft) + '"' + (i === 0 ? ' disabled' : '') + '><i class="ri-arrow-left-s-line"></i></button>' +
+                    '<span>' + (i + 1) + '. ' + esc(name === DEFAULT_SET ? T.commonSet : name) + '</span>' +
+                    '<button type="button" class="btn btn-sm p-0 px-1" data-move="1" title="' + esc(T.moveRight) + '"' + (i === appPatches.length - 1 ? ' disabled' : '') + '><i class="ri-arrow-right-s-line"></i></button>' +
+                    '<button type="button" class="btn btn-sm p-0 px-1 text-danger" data-del title="' + esc(T.remove) + '"><i class="ri-close-line"></i></button>';
+                chip.querySelectorAll('[data-move]').forEach((b) => b.addEventListener('click', () => {
+                    const j = i + Number(b.dataset.move);
+                    if (j < 0 || j >= appPatches.length) return;
+                    [appPatches[i], appPatches[j]] = [appPatches[j], appPatches[i]];
+                    refreshAppPatchSelect();
+                }));
+                chip.querySelector('[data-del]').addEventListener('click', () => {
+                    appPatches.splice(i, 1);
+                    refreshAppPatchSelect();
+                });
+                box.appendChild(chip);
+            });
+        }
+
+        function renameSetReferences(oldName, newName) {
+            appPatches = appPatches.map((n) => (n === oldName ? newName : n));
+            document.querySelectorAll('#app-list > li').forEach((li) => {
+                const extra = readAppExtra(li);
+                if (!Array.isArray(extra.patches)) return;
+                extra.patches = extra.patches.map((n) => (n === oldName ? newName : n));
+                li.dataset.extra = JSON.stringify(extra);
+                updateAppSummary(li);
+            });
+        }
+
+        // Пустые части пути (двойные слеши) лаунчер отбрасывает; строка из пробелов — то же, что пусто.
+        function normalizeDir(dir) {
+            const value = String(dir == null ? '' : dir).trim();
+            return value;
+        }
+
+        function validateDir(dir) {
+            if (!dir) return '';
+            if (dir.length > 120) return T.errDirLong;
+            if (/^[\\/]/.test(dir) || dir.includes(':')) return T.errDirAbs;
+            if (/[<>"|?*\x00-\x1f]/.test(dir)) return T.errDirChars;
+            const parts = dir.split(/[\\/]+/).filter((p) => p !== '');
+            if (!parts.length) return T.errDirAbs;
+            for (const part of parts) {
+                if (part === '..') return T.errDirDots;
+                if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(part)) return fmt(T.errDirReserved, part);
+                if (/[. ]$/.test(part)) return fmt(T.errDirTrailing, part);
+            }
+            return '';
+        }
+
+        // Возвращает {extra} или {error}. Пустые/выключенные поля не попадают в extra.
+        function readAppForm() {
+            const extra = {};
+            if (appPatches.length) extra.patches = appPatches.slice();
+            const dir = normalizeDir(document.getElementById('app-dir-input').value);
+            const dirError = validateDir(dir);
+            if (dirError) return { error: dirError };
+            if (dir) extra.dir = dir;
+            if (document.getElementById('app-askdir-input').checked) extra.askDir = true;
+            return { extra: extra };
+        }
+
+        function resetAppForm() {
+            appPatches = [];
+            document.getElementById('app-dir-input').value = '';
+            document.getElementById('app-askdir-input').checked = false;
+            refreshAppPatchSelect();
+        }
+
+        function readAppExtra(li) {
+            try { return JSON.parse(li.dataset.extra || '{}') || {}; } catch (e) { return {}; }
+        }
+
+        function extraSummaryHtml(extra) {
+            const parts = [];
+            if (Array.isArray(extra.patches) && extra.patches.length) {
+                parts.push(esc(T.sumPatches) + ': ' + extra.patches.map((n) => esc(n === DEFAULT_SET ? T.commonSet : n)).join(' → '));
+            }
+            if (extra.dir) parts.push(esc(T.sumDir) + ': <code>' + esc(extra.dir) + '</code>');
+            if (extra.askDir) parts.push(esc(T.sumAskDir));
+            return parts.join(' · ');
+        }
+
+        function updateAppSummary(li) {
+            const el = li.querySelector('.app-extra-summary');
+            if (!el) return;
+            const html = extraSummaryHtml(readAppExtra(li));
+            el.innerHTML = html;
+            el.hidden = !html;
+        }
+
+        // Проверка кнопок перед генерацией: ссылки на наборы и папки.
+        function validateApps(apps, label) {
+            const known = setNames().map((n) => n.toLowerCase());
+            for (let i = 0; i < apps.length; i++) {
+                const app = apps[i];
+                const title = label(app, i);
+                if (Array.isArray(app.patches)) {
+                    const seen = {};
+                    for (const name of app.patches) {
+                        const key = String(name).trim().toLowerCase();
+                        if (seen[key]) return fmt(T.errAppDupSet, title, name);
+                        seen[key] = true;
+                        if (key !== DEFAULT_SET && !known.includes(key)) return fmt(T.errAppUnknownSet, title, name);
+                    }
+                }
+                if (app.dir !== undefined) {
+                    const err = validateDir(normalizeDir(app.dir));
+                    if (err) return title + ': ' + err;
+                }
+            }
+            return '';
+        }
+
+        function reset() {
+            patchSets = [];
+            renderPatchSets();
+            resetAppForm();
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('add-patch-set-btn').addEventListener('click', addPatchSet);
+            document.getElementById('app-patches-add-btn').addEventListener('click', () => {
+                const select = document.getElementById('app-patches-select');
+                const name = select.value;
+                if (!name || appPatches.includes(name)) return;
+                appPatches.push(name);
+                refreshAppPatchSelect();
+            });
+            renderPatchSets();
+            refreshAppPatchSelect();
+        });
+
+        window.SL2P = {
+            esc, makeEntryItem, readEntryList, loadPatches, collectPatches,
+            readAppForm, resetAppForm, readAppExtra, extraSummaryHtml, updateAppSummary,
+            normalizeDir, validateApps, reset
+        };
+    })();
+</script>
+
+<script>
     document.addEventListener('DOMContentLoaded', function () {
 
         // === JSON FILE UPLOAD FUNCTIONALITY ===
@@ -470,18 +870,21 @@
             clearAllData();
 
             // {{ phrase('sl2_loading') }} CSV URLs
-            if (data.download && data.download.csv) {
+            if (data.download && Array.isArray(data.download.csv)) {
                 data.download.csv.forEach(url => {
                     addToList('csv-list', url);
                 });
             }
 
             // {{ phrase('sl2_loading') }} Archive URLs
-            if (data.download && data.download.archives) {
+            if (data.download && Array.isArray(data.download.archives)) {
                 data.download.archives.forEach(url => {
                     addToList('archive-list', url);
                 });
             }
+
+            // Наборы патчей (patches)
+            SL2P.loadPatches(data.patches);
 
             // {{ phrase('sl2_loading') }} launcher info
             if (data.lastLauncherVersion) {
@@ -559,6 +962,7 @@
             document.getElementById('csv-list').innerHTML = '';
             document.getElementById('archive-list').innerHTML = '';
             document.getElementById('app-list').innerHTML = '';
+            SL2P.reset();
             document.getElementById('news-container').innerHTML = '';
 
             document.getElementById('json-launcher-version').value = '1.0.0';
@@ -592,17 +996,10 @@
             }
         }
 
+        // value — строка или объект {"countries":[...],"urls":[...]}: сохраняется как есть
         function addToList(listId, value) {
-            const list = document.getElementById(listId);
-            const listItem = document.createElement('li');
-            listItem.className = 'list-group-item d-flex justify-content-between align-items-center';
-            listItem.innerHTML = `
-            <span class="text-break">${value}</span>
-            <button type="button" class="btn btn-danger btn-sm remove-btn">
-                <i class="ri-delete-bin-line"></i>
-            </button>
-        `;
-            list.appendChild(listItem);
+            if (value == null || (typeof value === 'string' && !value.trim())) return;
+            document.getElementById(listId).appendChild(SL2P.makeEntryItem(value));
         }
 
         function loadApplicationData(app) {
@@ -624,6 +1021,12 @@
             listItem.dataset.args = app.args || '';
             listItem.dataset.translations = JSON.stringify(nameTranslations);
             listItem.dataset.triggers = JSON.stringify(app.trigger || []);
+            // Остальные поля кнопки (patches, dir, askDir и неизвестные) сохраняются без изменений
+            const extra = {};
+            Object.keys(app).forEach(key => {
+                if (!['name', 'exe', 'args', 'trigger'].includes(key)) extra[key] = app[key];
+            });
+            listItem.dataset.extra = JSON.stringify(extra);
 
             const namesDisplay = supportedLanguages
                 .filter(lang => nameTranslations[lang])
@@ -648,6 +1051,7 @@
                     <small class="d-block text-muted">{{ phrase('sl2_arguments') }}: ${app.args || '{{ phrase('sl2_none') }}'}</small>
                     <small class="d-block text-info">{{ phrase('sl2_names') }}: ${namesDisplay}</small>
                     ${triggersSummary}
+                    <small class="d-block text-success app-extra-summary"></small>
                 </div>
                 <button type="button" class="btn btn-danger btn-sm remove-btn">
                     <i class="ri-delete-bin-line"></i>
@@ -655,6 +1059,7 @@
             </div>
         `;
 
+            SL2P.updateAppSummary(listItem);
             appList.appendChild(listItem);
         }
 
@@ -714,15 +1119,7 @@
             addBtn.addEventListener('click', () => {
                 const value = input.value.trim();
                 if (value) {
-                    const listItem = document.createElement('li');
-                    listItem.className = 'list-group-item d-flex justify-content-between align-items-center';
-                    listItem.innerHTML = `
-                        <span class="text-break">${value}</span>
-                        <button type="button" class="btn btn-danger btn-sm remove-btn">
-                            <i class="ri-delete-bin-line"></i>
-                        </button>
-                    `;
-                    list.appendChild(listItem);
+                    list.appendChild(SL2P.makeEntryItem(value));
                     input.value = '';
                 }
             });
@@ -735,7 +1132,7 @@
         // Основная ссылка + зеркала. Одна ссылка сохраняется строкой, несколько — массивом.
         function collectLauncherLinks() {
             const links = [document.getElementById('json-launcher-link').value];
-            document.querySelectorAll('#launcher-mirror-list li span').forEach(span => links.push(span.textContent));
+            SL2P.readEntryList(document.getElementById('launcher-mirror-list')).forEach(link => links.push(typeof link === 'string' ? link : ''));
             links.push(document.getElementById('launcher-mirror-input').value);
             const unique = [];
             links.map(link => (link || '').trim()).forEach(link => {
@@ -984,12 +1381,18 @@
                 alert('{{ phrase('sl2_fill_trigger_fields') }}');
                 return;
             }
+            const appForm = SL2P.readAppForm();
+            if (appForm.error) {
+                alert(appForm.error);
+                return;
+            }
             const listItem = document.createElement('li');
             listItem.className = 'list-group-item';
             listItem.dataset.exe = exe;
             listItem.dataset.args = args;
             listItem.dataset.translations = JSON.stringify(nameTranslations);
             listItem.dataset.triggers = JSON.stringify(triggers);
+            listItem.dataset.extra = JSON.stringify(appForm.extra);
             const namesDisplay = supportedLanguages
                 .filter(lang => nameTranslations[lang])
                 .map(lang => `${lang.toUpperCase()}: "${nameTranslations[lang]}"`)
@@ -1006,16 +1409,19 @@
                         <small class="d-block text-muted">{{ phrase('sl2_arguments') }}: ${args || '{{ phrase('sl2_none') }}'}</small>
                         <small class="d-block text-info">{{ phrase('sl2_names') }}: ${namesDisplay}</small>
                         ${triggersSummary}
+                        <small class="d-block text-success app-extra-summary"></small>
                     </div>
                     <button type="button" class="btn btn-danger btn-sm remove-btn">
                         <i class="ri-delete-bin-line"></i>
                     </button>
                 </div>
             `;
+            SL2P.updateAppSummary(listItem);
             appList.appendChild(listItem);
             appExeInput.value = '';
             appArgsInput.value = '';
             triggerContainer.innerHTML = ''; // clear triggers for next application
+            SL2P.resetAppForm();
         });
 
 
@@ -1093,12 +1499,7 @@
 
             // --- 1. {{ phrase('sl2_collecting') }} CSV URLs ---
             // {{ phrase('sl2_from_list') }}
-            document.querySelectorAll('#csv-list li').forEach(item => {
-                const span = item.querySelector('span');
-                if (span && span.textContent.trim()) {
-                    config.download.csv.push(span.textContent.trim());
-                }
-            });
+            config.download.csv.push(...SL2P.readEntryList(document.getElementById('csv-list')));
             // {{ phrase('sl2_from_input') }}
             const csvInput = document.getElementById('csv-input');
             if (csvInput.value.trim()) {
@@ -1107,12 +1508,7 @@
 
             // --- 2. {{ phrase('sl2_collecting') }} Archive URLs ---
             // {{ phrase('sl2_from_list') }}
-            document.querySelectorAll('#archive-list li').forEach(item => {
-                const span = item.querySelector('span');
-                if (span && span.textContent.trim()) {
-                    config.download.archives.push(span.textContent.trim());
-                }
-            });
+            config.download.archives.push(...SL2P.readEntryList(document.getElementById('archive-list')));
             // {{ phrase('sl2_from_input') }}
             const archiveInput = document.getElementById('archive-input');
             if (archiveInput.value.trim()) {
@@ -1133,6 +1529,7 @@
                     if (triggers && Array.isArray(triggers) && triggers.length) {
                         appObj.trigger = triggers;
                     }
+                    Object.assign(appObj, SL2P.readAppExtra(item));
                     config.application.push(appObj);
                 }
             });
@@ -1174,6 +1571,12 @@
                         args: document.getElementById('app-args-input').value.trim() || ''
                     };
                     if (triggers.length) appObj.trigger = triggers;
+                    const appForm = SL2P.readAppForm();
+                    if (appForm.error) {
+                        alert(appForm.error);
+                        return;
+                    }
+                    Object.assign(appObj, appForm.extra);
                     config.application.push(appObj);
                 }
             }
@@ -1252,6 +1655,30 @@
                 }
             }
 
+
+            // --- 7. Наборы патчей и поля кнопок (patches / dir / askDir) ---
+            const patches = SL2P.collectPatches();
+            if (patches.error) {
+                alert(patches.error);
+                return;
+            }
+            if (patches.value) {
+                config.patches = patches.value;
+            }
+            config.application.forEach(app => {
+                // пустые поля не записываем, чтобы старые конфиги не менялись
+                if (app.dir !== undefined) {
+                    const dir = SL2P.normalizeDir(app.dir);
+                    if (dir) app.dir = dir; else delete app.dir;
+                }
+                if (Array.isArray(app.patches) && !app.patches.length) delete app.patches;
+                if (app.askDir !== undefined && !app.askDir) delete app.askDir;
+            });
+            const appsError = SL2P.validateApps(config.application, (app, i) => '#' + (i + 1) + ' (' + app.exe + ')');
+            if (appsError) {
+                alert(appsError);
+                return;
+            }
 
             // --- 5. {{ phrase('sl2_generate_and_download') }} ---
             // Autologin: {{ phrase('sl2_add_if_checked_and_pattern') }}

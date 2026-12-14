@@ -24,6 +24,25 @@
     <section class="sl2-layout">
         <div class="sl2-form-column">
 
+            <!-- Профили архиватора (лаунчер с возможностью archive-profiles-v1) -->
+            <div class="card custom-card mb-0" id="sl2-profiles-card" hidden>
+                <div class="card-header justify-content-between">
+                    <div class="card-title"><i class="ri-stack-line me-1"></i> {{ phrase('sl2_arch_profiles') }}</div>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="sl2-profile-add"><i class="ri-add-line"></i> {{ phrase('sl2_arch_profile_add') }}</button>
+                </div>
+                <div class="card-body">
+                    <div class="sl2-profile-tabs" id="sl2-profile-tabs" role="tablist"></div>
+                    <div class="sl2-path-row mt-3" id="sl2-profile-edit">
+                        <div>
+                            <label class="form-label" for="sl2-profile-name">{{ phrase('sl2_arch_profile_name') }}</label>
+                            <input class="form-control" id="sl2-profile-name" type="text" maxlength="64" placeholder="x100">
+                        </div>
+                        <button type="button" class="btn btn-outline-danger align-self-end" id="sl2-profile-delete"><i class="ri-delete-bin-line"></i> {{ phrase('sl2_arch_profile_delete') }}</button>
+                    </div>
+                    <p class="sl2-note">{{ phrase('sl2_arch_profiles_hint') }}</p>
+                </div>
+            </div>
+
             <!-- Источник и режим -->
             <div class="card custom-card mb-0">
                 <div class="card-header"><div class="card-title"><i class="ri-hard-drive-2-line me-1"></i> {{ phrase('sl2_arch_source') }}</div></div>
@@ -149,6 +168,10 @@
     .sl2-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
     .sl2-form-column, .sl2-side-column { display: grid; gap: 16px; min-width: 0; }
     .sl2-side-column { position: sticky; top: 84px; }
+    .sl2-profile-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .sl2-profile-tabs button { padding: 6px 12px; border: 1px solid var(--default-border, rgba(127,127,127,.3)); border-radius: 999px; background: transparent; color: inherit; font-size: 13px; }
+    .sl2-profile-tabs button.active { border-color: rgb(var(--primary-rgb, 13,110,253)); background: rgb(var(--primary-rgb, 13,110,253)); color: #fff; }
+    .sl2-profile-tabs button.invalid:not(.active) { border-color: rgba(226,109,109,.6); color: #e26d6d; }
     .sl2-path-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
     .sl2-toggle-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
     .sl2-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--default-border, rgba(127,127,127,.25)); border-radius: 10px; cursor: pointer; }
@@ -251,8 +274,22 @@
         running: {{ phrase('sl2_arch_running')|json_encode|raw }},
         ready: {{ phrase('sl2_arch_ready')|json_encode|raw }},
         progress_update: {{ phrase('sl2_arch_progress_update')|json_encode|raw }},
-        log_empty: {{ phrase('sl2_arch_log_empty')|json_encode|raw }}
+        log_empty: {{ phrase('sl2_arch_log_empty')|json_encode|raw }},
+        profile_main: {{ phrase('sl2_arch_profile_main')|json_encode|raw }},
+        profile_n: {{ phrase('sl2_arch_profile_n')|json_encode|raw }},
+        profile_delete_confirm: {{ phrase('sl2_arch_profile_delete_confirm')|json_encode|raw }},
+        v_not_loaded: {{ phrase('sl2_arch_v_not_loaded')|json_encode|raw }},
+        v_profile_name_empty: {{ phrase('sl2_arch_v_profile_name_empty')|json_encode|raw }},
+        v_profile_name_reserved: {{ phrase('sl2_arch_v_profile_name_reserved')|json_encode|raw }},
+        v_profile_name_dup: {{ phrase('sl2_arch_v_profile_name_dup')|json_encode|raw }},
+        v_profile_game_path_dup: {{ phrase('sl2_arch_v_profile_game_path_dup')|json_encode|raw }},
+        v_profile_ftp_dup: {{ phrase('sl2_arch_v_profile_ftp_dup')|json_encode|raw }},
+        v_in_profile: {{ phrase('sl2_arch_v_in_profile')|json_encode|raw }}
     };
+
+    // Зарезервированное имя основного профиля — значение протокола лаунчера, не текст интерфейса.
+    const MAIN_PROFILE = 'Основной';
+    const PROFILES_CAPABILITY = 'archive-profiles-v1';
 
     const BRIDGE_URL = 'ws://127.0.0.1:28791/ws';
     const REQUEST_TIMEOUT = 20000;
@@ -273,7 +310,14 @@
         maxPacket: 0, maxConnections: 4, bufferSize: 1048576, chunkSize: 4194304, parallelChunks: 4
     });
 
-    let settings = emptySettings();
+    // root — основной профиль (поля верхнего уровня настроек), profiles — дополнительные профили,
+    // settings — профиль, который сейчас открыт в форме (root или один из profiles).
+    let root = emptySettings();
+    let profiles = [];
+    let selected = -1;
+    let settings = root;
+    let settingsLoaded = false;   // настройки реально получены из лаунчера
+    let profilesSupported = true; // лаунчер не сообщил capabilities — считаем, что профили есть
     let socket = null;
     let connected = false;
     let version = '';
@@ -329,12 +373,14 @@
 
     async function onReady() {
         connected = true;
+        settingsLoaded = false;
         setConnection('connected');
         try {
             const loaded = await request('archive.settings.request');
-            settings = normalizeSettings(loaded);
+            applyLoadedSettings(loaded);
+            settingsLoaded = true;
             renderForm();
-        } catch (e) { fail(e.message); }
+        } catch (e) { fail(e.message); render(); }
         try {
             const status = await request('archive.status.request');
             running = !!status.running;
@@ -356,9 +402,13 @@
             return;
         }
         switch (msg.type) {
-            case 'launcher.ready':
-                version = (msg.payload && msg.payload.version) || '';
+            case 'launcher.ready': {
+                const payload = msg.payload || {};
+                version = payload.version || '';
+                // Профили показываем, если лаунчер сообщил archive-profiles-v1 или вообще не прислал список возможностей.
+                profilesSupported = !Array.isArray(payload.capabilities) || payload.capabilities.includes(PROFILES_CAPABILITY);
                 onReady();
+            }
                 break;
             case 'archive.progress':
                 if (msg.payload) applyProgress(msg.payload, true);
@@ -385,15 +435,161 @@
 
     function normalizeSettings(value) {
         const s = Object.assign(emptySettings(), value || {});
+        s.gamePath = s.gamePath || '';
         s.ftpConfigs = Array.isArray(s.ftpConfigs) ? s.ftpConfigs.map((c, i) => Object.assign(newServer(i), c || {})) : [];
         s.ignoredFiles = Array.isArray(s.ignoredFiles) ? s.ignoredFiles : [];
         s.ignoredExtensions = s.ignoredExtensions || '';
         return s;
     }
 
-    function cleanSettings() {
-        const s = JSON.parse(JSON.stringify(settings));
-        s.gamePath = s.gamePath.trim();
+    /* ===================== Профили ===================== */
+
+    const lower = (v) => String(v == null ? '' : v).trim().toLowerCase();
+    const isMainName = (name) => !lower(name) || lower(name) === lower(MAIN_PROFILE);
+    const profileLabel = (i) => (i < 0 ? T.profile_main : (String(profiles[i].name || '').trim() || T.untitled));
+
+    function applyLoadedSettings(value) {
+        const data = value || {};
+        root = normalizeSettings(data);
+        delete root.profiles;
+        delete root.activeProfile;
+        profiles = Array.isArray(data.profiles) ? data.profiles.map((p) => Object.assign(normalizeSettings(p), { name: String((p && p.name) || '') })) : [];
+        selected = -1;
+        if (!isMainName(data.activeProfile)) {
+            selected = profiles.findIndex((p) => lower(p.name) === lower(data.activeProfile));
+        }
+        selectProfile(selected);
+    }
+
+    function selectProfile(index) {
+        selected = profilesSupported && index >= 0 && index < profiles.length ? index : -1;
+        settings = selected < 0 ? root : profiles[selected];
+        Object.keys(remoteChecks).forEach((k) => delete remoteChecks[k]);
+    }
+
+    function renderProfiles() {
+        $('sl2-profiles-card').hidden = !profilesSupported;
+        if (!profilesSupported) return;
+        const tabs = $('sl2-profile-tabs');
+        tabs.innerHTML = '';
+        const invalid = profileErrors();
+        for (let i = -1; i < profiles.length; i++) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', String(i === selected));
+            b.className = (i === selected ? 'active' : '') + (invalid.has(i) ? ' invalid' : '');
+            b.innerHTML = '<i class="' + (i < 0 ? 'ri-home-4-line' : 'ri-folder-2-line') + '"></i> ' + esc(profileLabel(i));
+            b.addEventListener('click', () => { selectProfile(i); renderForm(); });
+            tabs.appendChild(b);
+        }
+        const nameInput = $('sl2-profile-name');
+        nameInput.value = selected < 0 ? T.profile_main : profiles[selected].name;
+        nameInput.disabled = selected < 0;
+        $('sl2-profile-delete').disabled = selected < 0;
+    }
+
+    function refreshProfileTabs() {
+        const invalid = profileErrors();
+        $('sl2-profile-tabs').querySelectorAll('button').forEach((b, n) => {
+            const i = n - 1;
+            b.innerHTML = '<i class="' + (i < 0 ? 'ri-home-4-line' : 'ri-folder-2-line') + '"></i> ' + esc(profileLabel(i));
+            b.classList.toggle('invalid', invalid.has(i));
+        });
+    }
+
+    $('sl2-profile-name').addEventListener('input', (e) => {
+        if (selected < 0) return;
+        profiles[selected].name = e.target.value;
+        refreshProfileTabs();
+        render();
+    });
+    $('sl2-profile-add').addEventListener('click', () => {
+        const taken = new Set(profiles.map((p) => lower(p.name)));
+        let n = profiles.length + 1;
+        while (taken.has(lower(T.profile_n.replace('%s', n)))) n++;
+        profiles.push(Object.assign(emptySettings(), { name: T.profile_n.replace('%s', n) }));
+        selectProfile(profiles.length - 1);
+        renderForm();
+        $('sl2-profile-name').focus();
+        $('sl2-profile-name').select();
+    });
+    $('sl2-profile-delete').addEventListener('click', () => {
+        if (selected < 0) return;
+        if (!confirm(T.profile_delete_confirm.replace('%s', profileLabel(selected)))) return;
+        profiles.splice(selected, 1);
+        selectProfile(-1);
+        renderForm();
+    });
+
+    // Те же правила, что у лаунчера: папка игры без учёта регистра, без завершающих и повторных разделителей.
+    function gamePathKey(path) {
+        const p = String(path || '').trim().replace(/[\\/]+/g, '/').replace(/\/+$/, '');
+        return p.toLowerCase();
+    }
+
+    // Ключ папки на FTP/SFTP: protocol + host + port + path (как нормализует лаунчер).
+    function ftpKey(c) {
+        const host = lower(c.host);
+        if (!host) return '';
+        const port = String(c.port == null ? '' : c.port).trim() || '21';
+        let path = String(c.path == null ? '' : c.path).trim() || '/';
+        path = path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+        return lower(c.protocol) + '://' + host + ':' + port + '/' + path;
+    }
+
+    function allProfiles() {
+        return [{ index: -1, p: root }].concat(profiles.map((p, i) => ({ index: i, p: p })));
+    }
+
+    // Ошибки между профилями. Возвращает Map(index → текст), index -1 — основной профиль.
+    function profileErrors() {
+        const errors = new Map();
+        if (!profilesSupported) return errors;
+        const add = (i, msg) => { if (!errors.has(i)) errors.set(i, msg); };
+        const names = new Map();
+        profiles.forEach((p, i) => {
+            const name = String(p.name || '').trim();
+            if (!name) { add(i, T.v_profile_name_empty); return; }
+            if (lower(name) === lower(MAIN_PROFILE)) { add(i, T.v_profile_name_reserved.replace('%s', MAIN_PROFILE)); return; }
+            if (names.has(lower(name))) { add(i, T.v_profile_name_dup.replace('%s', name)); add(names.get(lower(name)), T.v_profile_name_dup.replace('%s', name)); return; }
+            names.set(lower(name), i);
+        });
+        const paths = new Map();
+        const folders = new Map();
+        allProfiles().forEach(({ index, p }) => {
+            const key = gamePathKey(p.gamePath);
+            if (key) {
+                if (paths.has(key) && paths.get(key) !== index) {
+                    const msg = T.v_profile_game_path_dup.replace('%s', profileLabel(paths.get(key))).replace('%s', profileLabel(index));
+                    add(index, msg); add(paths.get(key), msg);
+                } else paths.set(key, index);
+            }
+            if (!p.uploadToFTP) return;
+            const own = new Set();
+            p.ftpConfigs.forEach((c) => {
+                const k = ftpKey(c);
+                if (!k || own.has(k)) return;
+                own.add(k);
+                if (folders.has(k) && folders.get(k) !== index) {
+                    const msg = T.v_profile_ftp_dup.replace('%s', profileLabel(folders.get(k))).replace('%s', profileLabel(index));
+                    add(index, msg); add(folders.get(k), msg);
+                } else folders.set(k, index);
+            });
+        });
+        return errors;
+    }
+
+    function crossValidation() {
+        const errors = profileErrors();
+        if (!errors.size) return '';
+        const [index, msg] = errors.has(selected) ? [selected, errors.get(selected)] : errors.entries().next().value;
+        return index === selected ? msg : T.v_in_profile.replace('%s', profileLabel(index)) + ' ' + msg;
+    }
+
+    function cleanProfile(profile) {
+        const s = JSON.parse(JSON.stringify(profile));
+        s.gamePath = String(s.gamePath || '').trim();
         s.ignoredFiles = s.ignoredFiles.map((v) => v.trim()).filter(Boolean);
         s.ftpConfigs = s.ftpConfigs.map((c) => Object.assign(c, {
             name: String(c.name || '').trim(), host: String(c.host || '').trim(), user: String(c.user || '').trim(),
@@ -405,7 +601,25 @@
         return s;
     }
 
+    // Полные настройки для archive.settings.save / archive.start.
+    // profiles отправляются только когда настройки загружены из лаунчера: иначе "profiles": [] стёр бы профили.
+    function cleanSettings() {
+        const s = cleanProfile(root);
+        if (profilesSupported && settingsLoaded) {
+            s.profiles = profiles.map((p) => Object.assign(cleanProfile(p), { name: String(p.name || '').trim() }));
+            s.activeProfile = selected < 0 ? '' : String(profiles[selected].name || '').trim();
+        }
+        return s;
+    }
+
+    function selectedProfileName() {
+        return selected < 0 ? MAIN_PROFILE : String(profiles[selected].name || '').trim();
+    }
+
     function validation() {
+        if (!settingsLoaded) return connected ? T.v_not_loaded : '';
+        const cross = crossValidation();
+        if (cross) return cross;
         if (!settings.gamePath.trim()) return T.v_game_path;
         if (!settings.uploadToFTP) return '';
         if (!settings.ftpConfigs.length) return T.v_servers;
@@ -414,6 +628,7 @@
     }
 
     function renderForm() {
+        renderProfiles();
         $('sl2-gamePath').value = settings.gamePath;
         $('sl2-ignoredExtensions').value = settings.ignoredExtensions;
         document.querySelectorAll('[data-setting]').forEach((el) => { el.checked = !!settings[el.dataset.setting]; });
@@ -542,7 +757,7 @@
         checkingIndex = index;
         renderServers();
         try {
-            const config = cleanSettings().ftpConfigs[index];
+            const config = cleanProfile(settings).ftpConfigs[index];
             const result = await request('archive.remote.browse', { config: config, path: config.path || '/' });
             remoteChecks[index] = Array.isArray(result.directories) ? result.directories : [];
             ok(T.check_ok.replace('%s', server.name || T.server_n.replace('%s', index + 1)));
@@ -644,12 +859,18 @@
         $('sl2-stop').hidden = !active;
         $('sl2-start').disabled = !connected || busy || !!v;
         $('sl2-stop').disabled = busy;
-        $('sl2-save').disabled = !connected || busy || active;
+        $('sl2-save').disabled = !connected || busy || active || !settingsLoaded || !!crossValidation();
+        if (profilesSupported && $('sl2-profile-tabs').children.length) refreshProfileTabs();
+        $('sl2-profile-add').disabled = active || busy;
+        $('sl2-profile-delete').disabled = active || busy || selected < 0;
         $('sl2-pick-dir').disabled = !connected || busy;
         document.querySelectorAll('[data-action="check"]').forEach((b) => { if (checkingIndex === null) b.disabled = !connected; });
     }
 
     $('sl2-save').addEventListener('click', async () => {
+        if (!settingsLoaded) { fail(T.v_not_loaded); return; }
+        const cross = crossValidation();
+        if (cross) { fail(cross); return; }
         busy = true; render();
         try {
             await request('archive.settings.save', cleanSettings());
@@ -671,7 +892,9 @@
         appendLog(progress);
         render();
         try {
-            await request('archive.start', { settings: cleanSettings(), saveSettings: true });
+            const payload = { settings: cleanSettings(), saveSettings: true };
+            if (profilesSupported) payload.profile = selectedProfileName();
+            await request('archive.start', payload);
             ok(T.started);
         } catch (e) {
             running = false;
